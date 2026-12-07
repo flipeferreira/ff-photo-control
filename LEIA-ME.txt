@@ -1,0 +1,29 @@
+FF Photo Control 0.4.1 — macOS
+
+INSTALAÇÃO ÚNICA: feche a versão 0.3. Descompacte este ZIP. No Terminal,
+digite bash seguido de espaço, arraste Instalar_no_Mac.command e pressione Enter.
+O script instala dependências, compila, verifica e copia o .app com ditto.
+A versão anterior fica guardada ao lado do aplicativo, com sufixo .backup.
+O ícone FF verde/preto é integrado. Se /Applications não for gravável,
+a instalação usa ~/Applications. Não use sudo nem desative Gatekeeper.
+
+ATUALIZAÇÕES: no aplicativo, clique Verificar atualizações. Na primeira vez,
+informe o repositório público GitHub de sua confiança (usuario/repositorio).
+O repositório deve conter os arquivos desta pasta, inclusive .github/workflows.
+A cada nova versão, altere VERSION em updater.py, publique o código na branch main. A alteração de updater.py dispara a compilação; a publicação cria a tag vX.Y.Z. GitHub Actions gera os dois ZIPs macOS e publica a release. O app consulta
+a release estável mais recente e, após confirmação, baixa o pacote da arquitetura
+correta, verifica tamanho, SHA-256 informado pelo GitHub, assinatura de integridade,
+identidade e versão, testa a inicialização e instala após fechar. Guarda backup.
+Não é uma atualização silenciosa: exige um clique e aprovação. Sem repositório
+configurado e release publicada, o download não funciona. O repositório público
+expõe o código; não envie fotografias, relatórios, configurações ou credenciais.
+O canal escolhido fica em ~/Library/Application Support/FF Photo Control/updates.json.
+Para trocar canal, feche o app e remova esse arquivo. Confie apenas no seu repositório.
+A assinatura ad hoc não equivale à assinatura Developer ID ou notarização Apple.
+Pacotes gerados no macOS 15 podem não funcionar em macOS mais antigos.
+Se houver falha, consulte ~/Library/Application Support/FF Photo Control/update.log.
+Para restaurar manualmente: feche o app, retire a versão nova e renomeie a cópia
+.backup para FF Photo Control.app no Finder. Não apague o backup antes de testar.
+
+TRIAGEM: fluxo da versão 0.3 mantido: FPS primeiro, nitidez depois, revisão manual.
+JPEGs sem EXIF válido são preservados; nitidez por heurística. Faça teste com cópias.
