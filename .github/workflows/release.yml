@@ -2,7 +2,11 @@ name: Compilar e publicar macOS
 on:
   workflow_dispatch:
   push:
-    tags: ['v[0-9]*']
+    branches: [main]
+    paths: ['updater.py']
+concurrency:
+  group: release-macos
+  cancel-in-progress: false
 permissions:
   contents: read
 jobs:
@@ -46,6 +50,7 @@ jobs:
         run: |
           TAG=$(python3 -c 'import ast; m=ast.parse(open("updater.py").read()); print("v"+next(ast.literal_eval(n.value) for n in m.body if isinstance(n,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="VERSION" for t in n.targets)))')
           [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Release já existe; nenhuma substituição."; exit 0; fi
           gh release create "$TAG" FF-Photo-Control-macos-*.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --generate-notes
         env:
           GH_TOKEN: ${{ github.token }}
