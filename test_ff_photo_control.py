@@ -3,7 +3,7 @@ from pathlib import Path
 from datetime import datetime,timedelta
 from unittest.mock import patch
 from PIL import Image,ImageDraw,ImageFilter
-from ff_photo_control import scan_fps,scan_blur,move_stage,approved_only,Photo,select_photos,sharpness
+from ff_photo_control import scan_fps,scan_blur,scan_blur_folder,move_stage,approved_only,Photo,select_photos,sharpness
 
 class Tests(unittest.TestCase):
     def setUp(self):
@@ -35,6 +35,30 @@ class Tests(unittest.TestCase):
         self.assertEqual(move_stage(selected,self.blur,'DESFOQUE_APROVADO',scores=b['scores'])[:2],(1,[]))
         self.assertFalse(chosen.path.exists());self.assertTrue(other.path.exists());self.assertTrue(unknown.exists())
         for p in list(self.fps.glob('*.JPG'))+list(self.blur.glob('*.JPG')):self.assertEqual(p.read_bytes(),originals[p.name])
+    def test_standalone_blur_includes_all_jpegs_without_fps(self):
+        originals=[self.jpeg(i,blur=i in (0,19)) for i in range(20)]
+        unknown=self.jpeg(30,blur=True,exif=False)
+        with patch('ff_photo_control.select_photos',side_effect=AssertionError('FPS must not run')):
+            b=scan_blur_folder(self.src,3.0)
+        self.assertEqual(len(b['scores']),21)
+        self.assertEqual({p.path for p in b['candidates']},{originals[0],originals[19],unknown})
+        self.assertEqual(len(list(self.src.glob('*.JPG'))),21)
+        self.assertFalse(list(self.fps.iterdir()))
+        self.assertEqual(approved_only(b['candidates'],set()),[])
+        selected=approved_only(b['candidates'],{unknown})
+        self.assertIsNone(selected[0].time)
+        before=unknown.read_bytes()
+        self.assertEqual(move_stage(selected,self.blur,'DESFOQUE_APROVADO',scores=b['scores'])[:2],(1,[]))
+        self.assertEqual((self.blur/unknown.name).read_bytes(),before)
+        self.assertTrue(originals[0].exists())
+        self.assertTrue(originals[19].exists())
+    def test_standalone_empty_and_invalid(self):
+        self.assertEqual(scan_blur_folder(self.src,3)['scores'],{})
+        (self.src/'bad.jpg').write_bytes(b'invalid')
+        b=scan_blur_folder(self.src,3)
+        self.assertEqual(len(b['errors']),1)
+        self.assertFalse(b['candidates'])
+        self.assertTrue((self.src/'bad.jpg').exists())
     def test_collision(self):
         for i in range(12):self.jpeg(i)
         r=scan_fps(self.src);p=r['excess'][0]; target=self.fps/p.path.name;target.write_bytes(b'existing');data=p.path.read_bytes()
