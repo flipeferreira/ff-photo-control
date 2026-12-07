@@ -10,15 +10,15 @@ class UpdateTests(unittest.TestCase):
         self.assertGreater(updater.version('v0.10.0'),updater.version('0.4.0'))
         with self.assertRaises(ValueError):updater.repo_name('https://evil.example/foo/bar')
     def test_release(self):
-        self.assertEqual(updater.parse_release(self.release(),'filipe/ff','arm64')['digest'],'a'*64)
+        self.assertEqual(updater.parse_release(self.release(),'filipe/ff','arm64','0.4.1')['digest'],'a'*64)
         self.assertIsNone(updater.parse_release(self.release(),'filipe/ff','arm64','0.5.0'))
         data=self.release();data['prerelease']=True
-        self.assertIsNone(updater.parse_release(data,'filipe/ff','arm64'))
+        self.assertIsNone(updater.parse_release(data,'filipe/ff','arm64','0.4.1'))
     def test_bad_asset(self):
         for field,value in [('digest',None),('browser_download_url','https://evil.example/pkg.zip'),('size',0)]:
             data=self.release();data['assets'][0][field]=value
-            with self.assertRaises(ValueError):updater.parse_release(data,'filipe/ff','arm64')
-        with self.assertRaises(ValueError):updater.parse_release(self.release(),'filipe/ff','x86_64')
+            with self.assertRaises(ValueError):updater.parse_release(data,'filipe/ff','arm64','0.4.1')
+        with self.assertRaises(ValueError):updater.parse_release(self.release(),'filipe/ff','x86_64','0.4.1')
     def test_extract(self):
         with tempfile.TemporaryDirectory() as d:
             root=Path(d); path=root/'pkg.zip'
