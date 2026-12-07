@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['updater.py']
+    paths: ['updater.py', '.github/workflows/release.yml']
 concurrency:
   group: release-macos
   cancel-in-progress: false
@@ -14,10 +14,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - runner: macos-15
+          - runner: macos-26
             arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
