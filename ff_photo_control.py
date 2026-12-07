@@ -8,6 +8,7 @@ from tkinter import ttk, filedialog, messagebox
 from PIL import Image, ImageFilter, ImageOps, ImageTk
 import numpy as np
 import updater
+from ff_workspace import parallel_results, setup_style, make_header, BG, PANEL, FIELD, TEXT, MUTED, GREEN, BORDER
 import sys
 from tkinter import simpledialog
 
@@ -143,23 +144,30 @@ def move_safe(src, dst, expected):
 def scan_fps(source, progress=lambda *args:None):
     files=sorted((p for p in source.iterdir() if p.is_file() and not p.is_symlink() and p.suffix.lower() in ('.jpg','.jpeg')),key=natural)
     photos, skipped=[],[]
-    for i,path in enumerate(files,1):
-        try: photos.append(read_photo(path))
-        except Exception as exc: skipped.append((path,str(exc)))
+    def inspect(path):
+        try: return read_photo(path), None
+        except Exception as exc: return None, (path,str(exc))
+    for i,(photo,error) in enumerate(parallel_results(files,inspect,4),1):
+        if error: skipped.append(error)
+        else: photos.append(photo)
         if i%25==0 or i==len(files): progress(i,len(files))
     keep,excess,precise,peak=select_photos(photos,10,True,True)
     return dict(total=len(files),keep=keep,excess=excess,precise=precise,peak=peak,skipped=skipped)
 
 def scan_blur(photos, threshold, progress=lambda *args:None):
     candidates=[]; scores={}; errors=[]
-    for i,p in enumerate(photos,1):
+    def inspect(p):
         try:
             if signature(p.path)!=p.signature: raise ValueError('Original alterado')
             score=sharpness(p.path)
             if signature(p.path)!=p.signature: raise ValueError('Original alterado durante a leitura')
+            return p,score,None
+        except Exception as exc: return p,None,str(exc)
+    for i,(p,score,error) in enumerate(parallel_results(photos,inspect,4),1):
+        if error is not None: errors.append((p.path,error))
+        else:
             scores[p.path]=score
             if score<threshold: candidates.append(p)
-        except Exception as exc: errors.append((p.path,str(exc)))
         if i%10==0 or i==len(photos): progress(i,len(photos))
     return dict(candidates=sorted(candidates,key=lambda p:scores[p.path]),scores=scores,errors=errors)
 
@@ -185,25 +193,26 @@ def move_stage(photos, dest, reason, progress=lambda *args:None, scores=None):
 
 class App(tk.Tk):
     def __init__(self):
-        super().__init__(); self.title('FF Photo Control • v'+updater.VERSION); self.geometry('900x740'); self.minsize(680,610)
+        super().__init__(); self.title('FF Photo Control • v'+updater.VERSION); self.geometry('980x820'); self.minsize(760,700)
         self.busy=False; self.events=queue.Queue(); self.stage='idle'; self.fps=None; self.blur=None; self.approved=set(); self.page=0; self.page_size=6; self.thumbs=[]; self.gallery=None
         self.src=tk.StringVar(); self.dst=tk.StringVar(); self.blur_dst=tk.StringVar(); self.sensitivity=tk.StringVar(value='Conservadora')
-        style=ttk.Style(self); style.theme_use('clam'); style.configure('TFrame',background='#f2f5f2'); style.configure('TLabel',background='#f2f5f2',foreground='#18231c'); style.configure('TCheckbutton',background='#f2f5f2',foreground='#18231c'); style.configure('Green.TButton',background='#19733e',foreground='white',padding=9); style.map('Green.TButton',background=[('active','#125a30'),('disabled','#9daaa0')]); style.configure('TButton',padding=6)
-        header=tk.Frame(self,bg='#152019',padx=22,pady=13); header.pack(fill='x'); tk.Label(header,text='FF  PHOTO CONTROL  |  v'+updater.VERSION,font=('Arial',23,'bold'),fg='#70e095',bg='#152019').pack(anchor='w'); tk.Label(header,text='01  FPS  →  02  Nitidez  →  03  Aprovação',fg='white',bg='#152019').pack(anchor='w')
-        body=ttk.Frame(self,padding=16); body.pack(fill='both',expand=True); body.columnconfigure(0,weight=1); body.rowconfigure(9,weight=1)
+        setup_style(self)
+        make_header(self,updater.VERSION)
+        body=ttk.Frame(self,padding=(24,16)); body.pack(fill='both',expand=True); body.columnconfigure(0,weight=1); body.rowconfigure(10,weight=1)
         self.folder_controls=[]
         for row,label,var in [(0,'Pasta original das fotos JPEG',self.src),(2,'Pasta para excedentes de 10 FPS',self.dst),(4,'Pasta para desfoques aprovados (pode escolher depois)',self.blur_dst)]:
-            ttk.Label(body,text=label).grid(row=row,column=0,columnspan=2,sticky='w',pady=(0,2)); entry=ttk.Entry(body,textvariable=var); entry.grid(row=row+1,column=0,sticky='ew',pady=(0,8)); btn=ttk.Button(body,text='Selecionar…',command=lambda v=var:self.pick(v)); btn.grid(row=row+1,column=1,padx=(8,0),pady=(0,8)); self.folder_controls.append((entry,btn))
-        opts=ttk.Frame(body); opts.grid(row=6,column=0,columnspan=2,sticky='ew'); ttk.Label(opts,text='Limite fixo: 10 FPS     |     Sensibilidade:').pack(side='left'); self.combo=ttk.Combobox(opts,textvariable=self.sensitivity,values=list(SENSITIVITY),width=15,state='readonly'); self.combo.pack(side='left',padx=8)
+            ttk.Label(body,text=label,style='Section.TLabel').grid(row=row,column=0,columnspan=2,sticky='w',pady=(0,2)); entry=ttk.Entry(body,textvariable=var); entry.grid(row=row+1,column=0,sticky='ew',pady=(0,12)); btn=ttk.Button(body,text='Selecionar…',command=lambda v=var:self.pick(v)); btn.grid(row=row+1,column=1,padx=(8,0),pady=(0,12)); self.folder_controls.append((entry,btn))
+        opts=ttk.Frame(body); opts.grid(row=6,column=0,columnspan=2,sticky='ew'); ttk.Label(opts,text='10 FPS  •  Sensibilidade de nitidez:',style='Muted.TLabel').pack(side='left'); self.combo=ttk.Combobox(opts,textvariable=self.sensitivity,values=list(SENSITIVITY),width=15,state='readonly'); self.combo.pack(side='left',padx=8)
         actions=ttk.Frame(body); actions.grid(row=7,column=0,columnspan=2,sticky='ew',pady=9)
-        self.start=ttk.Button(actions,text='1. Analisar FPS',style='Green.TButton',command=self.start_fps); self.start.pack(side='left',fill='x',expand=True)
-        self.fps_move=ttk.Button(actions,text='2. Mover excedentes',command=self.start_fps_move); self.fps_move.pack(side='left',fill='x',expand=True,padx=5)
-        self.review=ttk.Button(actions,text='3. Revisar desfoques',command=self.open_gallery); self.review.pack(side='left',fill='x',expand=True)
+        self.start=ttk.Button(actions,text='01  Analisar FPS',style='Green.TButton',command=self.start_fps); self.start.pack(side='left',fill='x',expand=True)
+        self.fps_move=ttk.Button(actions,text='02  Mover excedentes',command=self.start_fps_move); self.fps_move.pack(side='left',fill='x',expand=True,padx=5)
+        self.review=ttk.Button(actions,text='03  Revisar desfoques',command=self.open_gallery); self.review.pack(side='left',fill='x',expand=True)
         self.bar=ttk.Progressbar(body,mode='determinate'); self.bar.grid(row=8,column=0,columnspan=2,sticky='ew')
-        self.output=tk.Text(body,height=8,wrap='word',font=('Arial',11),bg='white',fg='#19241d',padx=10,pady=10); self.output.grid(row=9,column=0,columnspan=2,sticky='nsew',pady=(8,0))
-        self.reset=ttk.Button(body,text='Nova triagem',command=self.new_run); self.reset.grid(row=10,column=0,columnspan=2,sticky='e',pady=(8,0))
+        self.progress_text=ttk.Label(body,text='Pronto para iniciar',style='Muted.TLabel'); self.progress_text.grid(row=9,column=0,columnspan=2,sticky='w',pady=(5,6))
+        self.output=tk.Text(body,height=8,wrap='word',font=('Arial',12),bg=PANEL,fg=TEXT,padx=16,pady=12,relief='flat',highlightthickness=1,highlightbackground=BORDER,highlightcolor=BORDER); self.output.grid(row=10,column=0,columnspan=2,sticky='nsew')
+        self.reset=ttk.Button(body,text='Nova triagem',command=self.new_run); self.reset.grid(row=11,column=0,columnspan=2,sticky='e',pady=(8,0))
         self.show('Escolha a pasta original e a pasta de excedentes.\nO app separará os excedentes antes de analisar nitidez.\nNenhum desfoque será movido sem sua aprovação individual.\nApenas JPEGs da pasta selecionada, sem subpastas.')
-        self.update_button=ttk.Button(body,text='Verificar atualizações…',command=self.check_updates); self.update_button.grid(row=10,column=0,sticky='w',pady=(8,0))
+        self.update_button=ttk.Button(body,text='Verificar atualizações…',command=self.check_updates); self.update_button.grid(row=11,column=0,sticky='w',pady=(8,0))
         self.update_controls(); self.protocol('WM_DELETE_WINDOW',self.close); self.after(80,self.poll)
     def check_updates(self):
         if self.busy or self.stage not in ('idle','done','error'): return
@@ -230,7 +239,7 @@ class App(tk.Tk):
     def new_run(self):
         if self.busy:return
         if self.stage not in ('idle','done','error') and not messagebox.askyesno('Nova triagem','Abandonar esta revisão? As fotos já movidas não retornarão automaticamente.'):return
-        self.stage='idle'; self.fps=None; self.blur=None; self.approved.clear(); self.bar['value']=0; self.show('Selecione as pastas e inicie uma nova triagem.'); self.update_controls()
+        self.stage='idle'; self.fps=None; self.blur=None; self.approved.clear(); self.bar['value']=0; self.progress_text.configure(text='Pronto para iniciar'); self.show('Selecione as pastas e inicie uma nova triagem.'); self.update_controls()
     def update_controls(self):
         for i,pair in enumerate(self.folder_controls):
             enabled=not self.busy and (self.stage=='idle' or (i==2 and self.stage=='review'))
@@ -240,7 +249,7 @@ class App(tk.Tk):
         self.reset.configure(state='disabled' if self.busy else 'normal')
         self.update_button.configure(state='normal' if not self.busy and self.stage in ('idle','done','error') else 'disabled')
     def work(self,fn,kind):
-        self.busy=True; self.update_controls(); self.bar['value']=0
+        self.busy=True; self.update_controls(); self.bar['value']=0; self.progress_text.configure(text='Processando…')
         def run():
             try: self.events.put((kind,fn(lambda i,n:self.events.put(('progress',(i,n))))))
             except Exception as exc: self.events.put(('error',str(exc)))
@@ -264,7 +273,7 @@ class App(tk.Tk):
         self.show(f'Etapa 2: analisando nitidez das {len(self.fps["keep"])} fotos mantidas. Excedentes não serão analisados.'); self.work(lambda progress:scan_blur(self.fps['keep'],self.threshold,progress),'blur_ready')
     def open_gallery(self):
         if self.gallery or self.stage!='review': return
-        win=tk.Toplevel(self); self.gallery=win; win.title('Etapa 3 — Revisar fotos suspeitas'); win.geometry('920x740'); win.minsize(680,600); win.transient(self); win.grab_set()
+        win=tk.Toplevel(self); win.configure(bg=BG); self.gallery=win; win.title('Etapa 3 — Revisar fotos suspeitas'); win.geometry('920x740'); win.minsize(680,600); win.transient(self); win.grab_set()
         def close():
             win.destroy(); self.gallery=None; self.thumbs=[]; self.show_review_summary()
         win.protocol('WM_DELETE_WINDOW',close)
@@ -302,7 +311,7 @@ class App(tk.Tk):
             ttk.Label(tile,text=p.path.name,wraplength=195).pack(); ttk.Button(tile,text='Ampliar',command=lambda p=p:self.zoom(p)).pack()
         self.review_count()
     def zoom(self,p):
-        win=tk.Toplevel(self.gallery); win.title(p.path.name+' — Prévia ampliada'); win.geometry('900x700'); win.transient(self.gallery)
+        win=tk.Toplevel(self.gallery); win.configure(bg=BG); win.title(p.path.name+' — Prévia ampliada'); win.geometry('900x700'); win.transient(self.gallery)
         panel=ttk.Label(win,anchor='center'); panel.pack(fill='both',expand=True)
         try:
             with Image.open(p.path) as im:
@@ -329,8 +338,9 @@ class App(tk.Tk):
             while True:
                 kind,data=self.events.get_nowait()
                 if kind=='progress':
-                    i,n=data; self.bar['maximum']=max(n,1); self.bar['value']=i; continue
+                    i,n=data; self.bar['maximum']=max(n,1); self.bar['value']=i; self.progress_text.configure(text=f'{i/n:.0%}  •  {i:,} / {n:,}' if n else 'Concluído'); continue
                 self.busy=False
+                self.progress_text.configure(text='Etapa concluída' if kind!='error' else 'Operação interrompida')
                 if kind=='update_checked':
                     if data is None:
                         self.show('Você já está na versão mais recente publicada.'); messagebox.showinfo('Atualizações','Nenhuma atualização disponível.',parent=self)
