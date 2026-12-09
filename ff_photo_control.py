@@ -51,42 +51,55 @@ def read_photo(path):
 def natural(path):
     return tuple((0, int(x)) if x.isdigit() else (1, x.casefold()) for x in re.split(r'(\d+)', path.name))
 
-def select_photos(photos, limit=10, rolling=True, uniform=True):
+def select_photos(photos, limit=10, rolling=True, uniform=False):
     if limit < 1:
         raise ValueError('Limite deve ser positivo')
     groups = defaultdict(list)
     for p in photos:
+        if p.second is None:
+            raise ValueError('FPS exige data de captura')
         groups[p.second].append(p)
     keep, excess = [], []
     precise = bool(photos) and all(p.fraction is not None for p in photos)
+    # A missing subsecond is an interval, never a fabricated exact timestamp.
+    # The strict rule counts every previous accepted photo that could be
+    # less than one second from the current capture.
+    def bounds(p):
+        if p.fraction is None:
+            return p.second, p.second+timedelta(microseconds=999999)
+        return p.time,p.time
     for second in sorted(groups):
         group = groups[second]
         if all(p.fraction is not None for p in group):
             group.sort(key=lambda p: (p.fraction, natural(p.path)))
         else:
+            # Canon's sequential filenames are the fallback within a second.
             group.sort(key=lambda p: natural(p.path))
-        n = len(group)
-        if n <= limit:
+        n=len(group)
+        if n<=limit:
             keep.extend(group)
             continue
         if uniform:
-            indexes = {((n-1)*i + (limit-1)//2)//(limit-1) for i in range(limit)} if limit > 1 else {n//2}
+            indexes = {((n-1)*i+(limit-1)//2)//(limit-1) for i in range(limit)} if limit>1 else {n//2}
         else:
             indexes = set(range(limit))
         for i,p in enumerate(group):
             (keep if i in indexes else excess).append(p)
-    if rolling and precise:
-        window, accepted = deque(), []
-        for p in sorted(keep, key=lambda p: (p.time, natural(p.path))):
-            while window and p.time - window[0] >= timedelta(seconds=1):
-                window.popleft()
-            if len(window) >= limit:
+    if rolling:
+        recent, accepted = [], []
+        for p in keep:
+            earliest, latest = bounds(p)
+            # Do not permanently drop a prior timestamp on the basis of a
+            # possibly non-monotonic fraction in a mixed EXIF group.
+            recent = [(q,end) for q,end in recent if q.second >= p.second-timedelta(seconds=1)]
+            possible = sum(end > earliest-timedelta(seconds=1) for q,end in recent)
+            if possible>=limit:
                 excess.append(p)
             else:
-                window.append(p.time)
+                recent.append((p,latest))
                 accepted.append(p)
-        keep = accepted
-    return keep, sorted(excess, key=lambda p: (p.time, natural(p.path))), precise, max(map(len,groups.values()),default=0)
+        keep=accepted
+    return keep, sorted(excess,key=lambda p:(p.time,natural(p.path))), precise, max(map(len,groups.values()),default=0)
 
 # Heuristic, not a subject-focus detector. Scores are not percentages.
 SENSITIVITY = {'Conservadora': 3.0, 'Moderada': 5.0, 'Rigorosa': 8.0}
@@ -151,7 +164,7 @@ def scan_fps(source, progress=lambda *args:None):
         if error: skipped.append(error)
         else: photos.append(photo)
         if i%25==0 or i==len(files): progress(i,len(files))
-    keep,excess,precise,peak=select_photos(photos,10,True,True)
+    keep,excess,precise,peak=select_photos(photos,10,True,False)
     return dict(total=len(files),keep=keep,excess=excess,precise=precise,peak=peak,skipped=skipped)
 
 def scan_blur(photos, threshold, progress=lambda *args:None):
@@ -352,7 +365,7 @@ class App(tk.Tk):
         ttk.Button(win,text='Fechar',command=win.destroy).pack(pady=8); win.grab_set(); win.wait_window(); self.gallery.grab_set()
     def fps_summary(self):
         if self.blur_only: return 'Modo independente: controle FPS não executado.\n'
-        return f'Excedentes FPS movidos: {self.fps_moved_count}.\nRelatório FPS: {self.fps_report}\n'
+        return f'Excedentes FPS movidos: {self.fps_moved_count}.\nRelatório FPS: {self.fps_report}\n'+(f'ATENÇÃO: {len(self.fps["skipped"])} JPEGs sem leitura EXIF válida permaneceram fora da contagem; limite não certificado para toda a pasta.\n' if self.fps and self.fps['skipped'] else '')
     def show_review_summary(self):
         if self.blur is not None:
             self.show(self.fps_summary()+f'Nitidez: {len(self.blur["scores"])} fotos avaliadas, {len(self.blur["candidates"])} suspeitas.\n{len(self.approved)} aprovadas para mover. {len(self.blur["errors"])} falhas de análise (preservadas).\nReabra a galeria para revisar ou mover somente as aprovadas.')
@@ -389,7 +402,7 @@ class App(tk.Tk):
                         self.show('Não foi possível iniciar a instalação: '+str(exc)); messagebox.showerror('Atualizações',str(exc),parent=self)
                 elif kind=='fps_ready':
                     self.fps=data; self.stage='fps_ready'; r=data
-                    self.show(f'JPEG encontrados: {r["total"]}\nManter para etapa 2: {len(r["keep"])}\nExcedentes: {len(r["excess"])}\nSem EXIF válido/ignoradas: {len(r["skipped"])} (preservadas, sem análise de nitidez).\nPico: {r["peak"]} FPS. '+('Janela móvel de 1 segundo aplicada.' if r['precise'] else 'Sem frações EXIF completas: limite por segundo do relógio.')+'\nClique em Mover excedentes para iniciar a próxima etapa.')
+                    self.show(f'JPEG encontrados: {r["total"]}\nManter para etapa 2: {len(r["keep"])}\nExcedentes: {len(r["excess"])}\nSem EXIF válido/ignoradas: {len(r["skipped"])} (preservadas, sem análise de nitidez).\nPico por segundo do relógio: {r["peak"]}. '+('Janela móvel de 1 segundo aplicada; primeiros disparos mantidos.' if r['precise'] else 'Janela móvel conservadora: frações ausentes tratadas como horários incertos; pode separar fotos adicionais.')+(('\nATENÇÃO: não é possível certificar o FPS das fotos sem data EXIF. Elas permanecerão na origem, fora da contagem. Confira: '+', '.join(p.name for p,e in r['skipped'][:15])+('…' if len(r['skipped'])>15 else '')) if r['skipped'] else '')+'\nClique em Mover excedentes para iniciar a próxima etapa.')
                 elif kind=='fps_moved':
                     moved,errors,report=data; self.fps_moved_count=moved; self.fps_report=report
                     if errors:
