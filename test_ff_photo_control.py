@@ -69,6 +69,19 @@ class Tests(unittest.TestCase):
     def test_rolling(self):
         dt=datetime(2026,12,7,8);p=[Photo(Path(f'{i}.jpg'),dt+timedelta(seconds=i//10),900000+i*1000 if i<10 else (i-10)*1000,()) for i in range(20)];k,e,prec,peak=select_photos(p)
         self.assertEqual((len(k),len(e),prec,peak),(10,10,True,10));self.assertTrue(all(sum(0<=(q.time-x.time).total_seconds()<1 for q in k)<=10 for x in k))
+    def test_canon_r8_mpo_regression(self):
+        fractions=['00','07','12','17','38','45','50','55','60','75','83','88','93']
+        for i,sub in enumerate(fractions,6049):
+            im=Image.new('RGB',(160,160),120)
+            meta=Image.Exif()
+            meta[0x010f]='Canon'; meta[0x0110]='Canon EOS R8'
+            meta[0x8769]={0x9003:'2026:12:08 06:37:30',0x9291:sub}
+            im.save(self.src/f'IMG_{i}.JPG',format='MPO',save_all=True,append_images=[im],exif=meta)
+        r=scan_fps(self.src)
+        self.assertEqual(r['skipped'],[])
+        self.assertEqual([p.path.name for p in r['keep']],[f'IMG_{i}.JPG' for i in range(6049,6059)])
+        self.assertEqual([p.path.name for p in r['excess']],[f'IMG_{i}.JPG' for i in range(6059,6062)])
+        self.assertEqual(len(scan_blur_folder(self.src,3)['scores']),13)
     def test_first_ten(self):
         dt=datetime(2026,12,7,8)
         photos=[Photo(Path(f'IMG_{i:04}.jpg'),dt,i*50000,()) for i in range(14)]
