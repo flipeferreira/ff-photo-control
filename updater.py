@@ -5,7 +5,7 @@ from urllib.request import Request, urlopen
 from urllib.parse import urlsplit
 import certifi
 
-VERSION='0.6.0'
+VERSION='0.6.1'
 APP='FF Photo Control.app'
 BUNDLE_ID='br.com.ffphotocontrol.app'
 SUPPORT=Path.home()/'Library'/'Application Support'/'FF Photo Control'
