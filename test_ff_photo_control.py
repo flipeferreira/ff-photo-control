@@ -20,7 +20,7 @@ class Tests(unittest.TestCase):
         if exif:meta[0x010f]='Canon';meta[0x8769]={0x9003:'2026:12:07 08:00:01',0x9291:f'{i*50:03d}'}
         p=self.src/f'IMG_{i:04}.JPG';im.save(p,exif=meta,quality=95);return p
     def test_two_stages_and_approval(self):
-        originals={p.name:p.read_bytes() for p in [self.jpeg(i,blur=i in (0,19)) for i in range(20)]}
+        originals={p.name:p.read_bytes() for p in [self.jpeg(i,blur=i in (0,9)) for i in range(20)]}
         unknown=self.jpeg(30,exif=False)
         r=scan_fps(self.src);self.assertEqual((len(r['keep']),len(r['excess']),len(r['skipped'])),(10,10,1))
         self.assertEqual(move_stage(r['excess'],self.fps,'FPS')[:2],(10,[]))
@@ -69,6 +69,35 @@ class Tests(unittest.TestCase):
     def test_rolling(self):
         dt=datetime(2026,12,7,8);p=[Photo(Path(f'{i}.jpg'),dt+timedelta(seconds=i//10),900000+i*1000 if i<10 else (i-10)*1000,()) for i in range(20)];k,e,prec,peak=select_photos(p)
         self.assertEqual((len(k),len(e),prec,peak),(10,10,True,10));self.assertTrue(all(sum(0<=(q.time-x.time).total_seconds()<1 for q in k)<=10 for x in k))
+    def test_first_ten(self):
+        dt=datetime(2026,12,7,8)
+        photos=[Photo(Path(f'IMG_{i:04}.jpg'),dt,i*50000,()) for i in range(14)]
+        k,e,_,_=select_photos(list(reversed(photos)))
+        self.assertEqual(k,photos[:10])
+        self.assertEqual(e,photos[10:])
+    def test_mixed_exif_does_not_disable_rolling(self):
+        dt=datetime(2026,12,7,8)
+        photos=[Photo(Path(f'{i}.jpg'),dt,700000+i*40000,()) for i in range(7)]
+        photos += [Photo(Path(f'{i+7}.jpg'),dt+timedelta(seconds=1),i*40000,()) for i in range(7)]
+        unknown=Photo(Path('99.jpg'),dt+timedelta(seconds=5),None,())
+        k,e,prec,_=select_photos(photos+[unknown])
+        self.assertFalse(prec)
+        self.assertEqual(k,photos[:10]+[unknown])
+        self.assertEqual(e,photos[10:])
+    def test_uncertain_adjacent_seconds(self):
+        dt=datetime(2026,12,7,8)
+        photos=[Photo(Path(f'{i:02}.jpg'),dt+timedelta(seconds=i//7),None,()) for i in range(21)]
+        k,e,_,_=select_photos(photos)
+        self.assertEqual(len(k),17)
+        self.assertEqual(len(e),4)
+        for second in range(2):
+            self.assertLessEqual(sum(dt+timedelta(seconds=second)<=p.second<=dt+timedelta(seconds=second+1) for p in k),10)
+    def test_exact_one_second_boundary(self):
+        dt=datetime(2026,12,7,8)
+        photos=[Photo(Path(f'{i}.jpg'),dt+timedelta(seconds=i//10),0,()) for i in range(20)]
+        k,e,_,_=select_photos(photos)
+        self.assertEqual(len(k),20)
+        self.assertFalse(e)
     def test_missing_fraction(self):
         dt=datetime(2026,12,7,8);p=[Photo(Path(f'{i}.jpg'),dt,None,()) for i in range(25)];k,e,prec,peak=select_photos(p);self.assertEqual((len(k),len(e),prec,peak),(10,15,False,25))
     def test_under_limit(self):
