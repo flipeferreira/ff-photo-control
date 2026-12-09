@@ -34,8 +34,9 @@ def as_text(value):
 def read_photo(path):
     sig = signature(path)
     with Image.open(path) as im:
-        if im.format != 'JPEG':
-            raise ValueError('Arquivo não é JPEG')
+        if im.format not in ('JPEG','MPO'):
+            raise ValueError('Arquivo não é JPEG/MPO')
+        im.seek(0)
         exif = im.getexif()
         detail = exif.get_ifd(0x8769)
         raw = as_text(detail.get(0x9003) or exif.get(0x9003))
@@ -194,7 +195,8 @@ def scan_blur_folder(source, threshold, progress=lambda *args:None):
             except Exception:
                 sig=signature(path)
                 with Image.open(path) as im:
-                    if im.format!='JPEG': raise ValueError('Arquivo não é JPEG')
+                    if im.format not in ('JPEG','MPO'): raise ValueError('Arquivo não é JPEG/MPO')
+                    im.seek(0)
                 if signature(path)!=sig: raise ValueError('Arquivo alterado durante a leitura')
                 photo=Photo(path,None,None,sig)
             photos.append(photo)
@@ -402,7 +404,7 @@ class App(tk.Tk):
                         self.show('Não foi possível iniciar a instalação: '+str(exc)); messagebox.showerror('Atualizações',str(exc),parent=self)
                 elif kind=='fps_ready':
                     self.fps=data; self.stage='fps_ready'; r=data
-                    self.show(f'JPEG encontrados: {r["total"]}\nManter para etapa 2: {len(r["keep"])}\nExcedentes: {len(r["excess"])}\nSem EXIF válido/ignoradas: {len(r["skipped"])} (preservadas, sem análise de nitidez).\nPico por segundo do relógio: {r["peak"]}. '+('Janela móvel de 1 segundo aplicada; primeiros disparos mantidos.' if r['precise'] else 'Janela móvel conservadora: frações ausentes tratadas como horários incertos; pode separar fotos adicionais.')+(('\nATENÇÃO: não é possível certificar o FPS das fotos sem data EXIF. Elas permanecerão na origem, fora da contagem. Confira: '+', '.join(p.name for p,e in r['skipped'][:15])+('…' if len(r['skipped'])>15 else '')) if r['skipped'] else '')+'\nClique em Mover excedentes para iniciar a próxima etapa.')
+                    self.show(f'JPEG encontrados: {r["total"]}\nManter para etapa 2: {len(r["keep"])}\nExcedentes: {len(r["excess"])}\nFalhas de leitura/ignoradas: {len(r["skipped"])} (preservadas, sem análise de nitidez).\nPico por segundo do relógio: {r["peak"]}. '+('Janela móvel de 1 segundo aplicada; primeiros disparos mantidos.' if r['precise'] else 'Janela móvel conservadora: frações ausentes tratadas como horários incertos; pode separar fotos adicionais.')+(('\nATENÇÃO: não é possível certificar o FPS das fotos com falha de leitura. Elas permanecerão na origem, fora da contagem. Confira: '+', '.join(p.name for p,e in r['skipped'][:15])+('…' if len(r['skipped'])>15 else '')) if r['skipped'] else '')+'\nClique em Mover excedentes para iniciar a próxima etapa.')
                 elif kind=='fps_moved':
                     moved,errors,report=data; self.fps_moved_count=moved; self.fps_report=report
                     if errors:
